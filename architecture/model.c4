@@ -1,0 +1,263 @@
+// GEO — Generative Engine Optimization.
+//
+// GEO is the AI-era analogue of SEO: instead of optimizing for search-engine
+// rankings, it measures and optimizes how generative answer engines surface,
+// recommend, and describe a target product when developers ask questions.
+//
+// The system is one Python codebase organized as three layers:
+//   1. a shared measurement pipeline (corpus -> inference -> scoring -> report),
+//   2. a coding-agent test harness that measures the same thing for agents,
+//   3. a regression harness that treats model updates as deployments and gates
+//      drift, plus a set of intervention experiments that each measure one GEO
+//      tactic against that pipeline.
+//
+// Delivery state is tagged (see spec.c4) so what is built reads distinctly from
+// what is scaffolded or speculative.
+
+model {
+
+  developer = actor 'Developer asking the engine' {
+    description 'A developer who asks a generative engine which tool to use — the surface GEO measures'
+  }
+
+  analyst = actor 'GEO analyst' {
+    description 'Operator who runs experiments, reads dashboards, and gates model updates'
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // External systems — the inference substrate and execution surfaces.
+  // The measured object is the engine's behaviour; nothing is synthesized.
+  // ─────────────────────────────────────────────────────────────────────────
+
+  chatEngines = externalSystem 'Generative chat engines' {
+    description 'LLM-backed chat answer engines queried as the product-discovery surface — accessed via vendor APIs or a local headless CLI'
+  }
+
+  agentEngines = externalSystem 'Coding-agent engines' {
+    description 'LLM-backed coding agents that read a project and recommend tools while solving a task — the agent discovery surface'
+  }
+
+  webSearchSurface = externalSystem 'Web-search / retrieval surface' {
+    #evolving
+    description 'Retrieval-augmented answer mode (engine fetches live web content) — the surface where freshly published content can move recommendations before the next training cycle'
+  }
+
+  judgeModel = externalSystem 'LLM judge / semantic scorer' {
+    #evolving
+    description 'An inference model used as an opt-in rubric judge for semantic quality scoring — paid, run separately from the free deterministic layers'
+  }
+
+  contentEstate = externalSystem 'Public content estate' {
+    description 'The target product public footprint — docs, repos, registries, and structured markup — the lever an intervention edits to try to shift engine behaviour'
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // The GEO system.
+  // ─────────────────────────────────────────────────────────────────────────
+
+  geo = system 'GEO' {
+    description 'Measures and optimizes how generative engines surface a target product; reports share-of-voice, recall, and misrepresentation, and gates model-update drift'
+    link https://github.com/sjarmak/geo 'repository (private)'
+
+    // ── Shared measurement pipeline ─────────────────────────────────────────
+    shared = container 'Shared measurement pipeline' {
+      description 'Corpus -> inference -> 3-layer scoring -> storage -> report. The engine all experiments reuse.'
+      technology 'Python'
+
+      config = component 'config / model registry' {
+        #built
+        description 'Immutable registry of inference lanes (provider, version pin, rate limits), the target brand, and the locked competitor set'
+      }
+
+      llmClient = component 'async inference client' {
+        #built
+        description 'Async multi-provider client with per-lane rate limiting and bounded retry; dispatches to vendor APIs, a headless local CLI lane, or a deterministic mock'
+      }
+
+      runner = component 'experiment runner + CLI' {
+        #built
+        description 'Loads the prompt corpus + expected outcomes, fans out prompt x lane x repetition, scores, and prints a per-lane summary with recall-by-expectation'
+      }
+
+      scoring = component '3-layer scoring' {
+        #built
+        description 'L1 binary presence (regex), L2 structural prominence (position, list rank, word share, competitor counts), L3 semantic quality (opt-in judge). Aggregates to mention rate + share of voice.'
+
+        misrep = component 'misrepresentation detection' {
+          #evolving
+          description 'Matches engine responses against a small set of known factual-inaccuracy patterns and counts them — a correctness signal alongside visibility'
+        }
+        recProxy = component 'recommendation proxy' {
+          #built
+          description 'Free structural heuristic (top list rank + recommendation-cue sentence) that approximates the paid semantic recommendation label for pilots'
+        }
+      }
+
+      storage = component 'results storage' {
+        #built
+        description 'Append-only JSON-lines store partitioned by experiment / lane / date; one immutable record per inference call (incl. failures)'
+      }
+
+      dashboard = component 'dashboard / report' {
+        #built
+        description 'Reads stored results and emits a JSON summary plus a standalone HTML share-of-voice dashboard with competitor comparison and explorable response detail'
+      }
+
+      analysis = component 'analysis utilities' {
+        #built
+        description 'Offline analysis over stored results: cluster-aware statistical power analysis, auditable spend estimation, and mechanical content-gap extraction for downstream review'
+      }
+    }
+
+    resultsStore = datastore 'Results store (JSONL + reports)' {
+      #built
+      description 'On-disk artifacts: raw per-call JSON-lines, snapshots, dashboards. Raw outputs are gitignored; treated as a regenerable artifact.'
+    }
+
+    corpus = datastore 'Prompt corpus + expected outcomes' {
+      #built
+      description 'Versioned prompt sets across query categories, plus an expected-outcome map (scenario -> expectation level) and the tracked misrepresentation list'
+    }
+
+    // ── Coding-agent test harness ───────────────────────────────────────────
+    agents = container 'Coding-agent test harness' {
+      description 'Measures whether a coding agent discovers and recommends the product while solving a realistic task in a generated project'
+      technology 'Python'
+
+      scenarioGen = component 'scenario generator' {
+        #built
+        description 'Builds realistic project fixtures (manifests, source, optional product config) across scenario types x variants, each with a task prompt'
+      }
+
+      agentSession = component 'agent session simulator' {
+        #evolving
+        description 'Runs a multi-turn agent conversation against a fixture with simulated tools (read / list / search; command + write are stubbed). Vendor dispatch built for two providers; a third is configured but not yet wired.'
+      }
+
+      agentAnalyzer = component 'transcript analyzer' {
+        #built
+        description 'Detects product vs competitor tool/behaviour signals (installs, imports, config refs, CLI use) in the transcript and applies the shared L1/L2 text scores'
+      }
+
+      agentCollector = component 'transcript collector' {
+        #built
+        description 'Persists each session as structured JSON + readable text + any claimed generated files, partitioned by agent / scenario / timestamp'
+      }
+
+      agentRunner = component 'agent experiment runner + CLI' {
+        #built
+        description 'Orchestrates scenario load -> concurrent sessions -> analysis -> aggregate summary with per-scenario-type and competitor breakdowns'
+      }
+    }
+
+    // ── Regression harness ──────────────────────────────────────────────────
+    regression = container 'Model-update regression harness' {
+      description 'Treats an engine version change as a deployment: snapshot metrics, compare to a baseline, and gate drift for CI'
+      technology 'Python'
+
+      snapshot = component 'metric snapshot' {
+        #built
+        description 'Freezes a versioned, schema-tagged record of all GEO metrics for one engine version, built in-memory or rebuilt offline from stored results'
+      }
+
+      detector = component 'drift detector' {
+        #built
+        description 'Compares baseline vs candidate per metric; flags WARN/FAIL only when both an absolute effect-size threshold and a two-proportion z-test significance bound are crossed'
+      }
+
+      regRunner = component 'regression CLI (snapshot / compare / verify)' {
+        #built
+        description 'snapshot from stored results, compare two snapshots offline, or verify end-to-end (run -> snapshot -> gate) returning a CI exit code'
+      }
+    }
+
+    // ── Intervention experiments ────────────────────────────────────────────
+    interventions = container 'Intervention experiments' {
+      description 'Each module measures one GEO tactic — an edit to the public content estate — against the shared pipeline. Some are implemented trackers; most are methodology + data scaffolds.'
+      technology 'Python'
+
+      builtTactics = component 'implemented trackers' {
+        #evolving
+        description 'Trackers that run probes and score outcomes today: API-doc completeness (schema-grounded code-gen validity), category-creation framing, freshness decay (recall vs content age, half-life fit), and structured transcript seeding'
+      }
+
+      scaffoldTactics = component 'scaffolded tactics' {
+        #planned
+        description 'Methodology + probe/variant data prepared, runtime deferred to the shared runner once content variants are deployed: agent tool selection, benchmark tables, error-message SEO, schema markup, social proof, use-case vs feature framing, llms.txt adoption'
+      }
+    }
+
+    // ── Planned / research ──────────────────────────────────────────────────
+    webSearchHarness = container 'Web-search-mode harness' {
+      #planned
+      description 'Designed extension to capture a retrieval-augmented (web-search) baseline so interventions can be measured on the surface that moves within weeks, not only the parametric surface'
+    }
+
+    longitudinal = container 'Longitudinal monitoring' {
+      #research
+      description 'Continuous GEO monitoring over time — recurring snapshots to track drift and intervention effect across engine versions'
+    }
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // Relationships.
+  // ─────────────────────────────────────────────────────────────────────────
+
+  // Actors
+  developer -> chatEngines 'asks which tool to use'
+  developer -> agentEngines 'asks an agent to solve a task'
+  analyst -> geo.shared.runner 'runs experiments'
+  analyst -> geo.shared.dashboard 'reads share-of-voice report'
+  analyst -> geo.regression.regRunner 'gates a model update'
+
+  // Shared pipeline internals
+  geo.shared.runner -> geo.corpus 'loads prompts + expected outcomes'
+  geo.shared.runner -> geo.shared.config 'resolves inference lanes + competitor set'
+  geo.shared.runner -> geo.shared.llmClient 'fans out prompt x lane x repetition'
+  geo.shared.llmClient -> chatEngines 'queries the engine under test'
+  geo.shared.runner -> geo.shared.scoring 'scores each response'
+  geo.shared.scoring -> judgeModel 'L3 semantic rubric (opt-in)'
+  geo.shared.runner -> geo.shared.storage 'persists every call'
+  geo.shared.storage -> geo.resultsStore 'append-only JSONL'
+  geo.shared.dashboard -> geo.resultsStore 'reads stored results'
+  geo.shared.dashboard -> geo.shared.scoring 'rescore for the report'
+  geo.shared.analysis -> geo.resultsStore 'offline power / spend / content-gap'
+
+  // Agent harness
+  geo.agents.agentRunner -> geo.agents.scenarioGen 'builds / loads fixtures'
+  geo.agents.agentRunner -> geo.agents.agentSession 'runs sessions concurrently'
+  geo.agents.agentSession -> agentEngines 'multi-turn agent run with simulated tools'
+  geo.agents.agentRunner -> geo.agents.agentCollector 'persists transcripts'
+  geo.agents.agentRunner -> geo.agents.agentAnalyzer 'analyzes transcripts'
+  geo.agents.agentAnalyzer -> geo.shared.scoring 'reuses L1/L2 text scoring'
+  geo.agents.agentCollector -> geo.resultsStore 'transcripts + summaries'
+
+  // Regression harness
+  geo.regression.regRunner -> geo.shared.runner 'verify: runs a fresh experiment'
+  geo.regression.snapshot -> geo.resultsStore 'rebuilds metrics from stored results'
+  geo.regression.snapshot -> geo.shared.scoring 'aggregate metrics + recall'
+  geo.regression.regRunner -> geo.regression.snapshot 'freezes candidate metrics'
+  geo.regression.regRunner -> geo.regression.detector 'baseline vs candidate gate'
+
+  // Interventions
+  geo.interventions.builtTactics -> geo.shared.llmClient 'runs probes via the shared client'
+  geo.interventions.builtTactics -> geo.shared.scoring 'scores probe outcomes'
+  geo.interventions.builtTactics -> contentEstate 'measures effect of an estate edit'
+  geo.interventions.scaffoldTactics -> contentEstate 'deploys content variants (planned)' {
+    #planned
+  }
+  geo.interventions.scaffoldTactics -> geo.shared.runner 'measurement reuses the shared runner (planned)' {
+    #planned
+  }
+
+  // Planned / research wiring
+  geo.webSearchHarness -> webSearchSurface 'captures a retrieval-mode baseline' {
+    #planned
+  }
+  geo.webSearchHarness -> geo.shared.runner 'extends the shared runner with a search lane' {
+    #planned
+  }
+  geo.longitudinal -> geo.regression.snapshot 'recurring snapshots over time' {
+    #research
+  }
+}

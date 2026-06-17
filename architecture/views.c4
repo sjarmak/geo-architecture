@@ -1,0 +1,201 @@
+// Views over the GEO model. Planned (#planned) and research (#research)
+// elements/relationships are dimmed + dashed so "what exists vs what is
+// proposed" reads at a glance.
+
+views {
+
+  // Landscape — the whole system in context.
+  view index {
+    title 'GEO — system landscape'
+    include *
+
+    style * {
+      opacity 25%
+    }
+    style element.tag == #built, element.tag == #evolving {
+      opacity 100%
+    }
+    style element.tag == #planned {
+      color muted
+      border dashed
+    }
+    style element.tag == #research {
+      color indigo
+      border dashed
+    }
+  }
+
+  // The GEO system, decomposed into its containers.
+  view geoSystem of geo {
+    title 'GEO — containers (built vs planned)'
+    include *
+
+    style element.tag == #planned {
+      color muted
+      border dashed
+    }
+    style element.tag == #research {
+      color indigo
+      border dashed
+    }
+  }
+
+  // Shared measurement pipeline internals.
+  view sharedContainer of geo.shared {
+    title 'Shared measurement pipeline — components'
+    include *
+
+    style element.tag == #evolving {
+      color amber
+    }
+  }
+
+  // Coding-agent test harness internals.
+  view agentsContainer of geo.agents {
+    title 'Coding-agent test harness — components'
+    include *
+
+    style element.tag == #evolving {
+      color amber
+    }
+  }
+
+  // Regression harness internals.
+  view regressionContainer of geo.regression {
+    title 'Model-update regression harness — components'
+    include *
+  }
+
+  // Intervention experiments — implemented vs scaffolded tactics.
+  view interventionsContainer of geo.interventions {
+    title 'Intervention experiments — implemented vs scaffolded'
+    include *
+
+    style element.tag == #planned {
+      color muted
+      border dashed
+    }
+    style element.tag == #evolving {
+      color amber
+    }
+  }
+
+  // Risks & open questions — the elements that carry a #risk or fast-moving
+  // #evolving flag, with the open question stated in each box's description.
+  view risks {
+    title 'Risks & open questions'
+    include
+      geo,
+      element.tag == #risk,
+      geo.shared.scoring,
+      geo.shared.scoring.misrep,
+      geo.agents.agentSession,
+      geo.interventions,
+      geo.interventions.scaffoldTactics,
+      geo.webSearchHarness
+
+    style * {
+      opacity 30%
+    }
+    style geo.shared.scoring.misrep, geo.agents.agentSession, geo.interventions.scaffoldTactics, geo.webSearchHarness {
+      opacity 100%
+      color amber
+    }
+    style element.tag == #risk {
+      opacity 100%
+      color red
+    }
+  }
+
+  // ───────────────────────────────────────────────────────────────────────
+  // Walkthrough flows (dynamic views) — the narrative spine of the review.
+  // ───────────────────────────────────────────────────────────────────────
+
+  // Flow 1 — one chatbot measurement run, end to end.
+  dynamic view measureRun {
+    title 'Walkthrough — one measurement run end-to-end'
+    description 'Load the corpus, fan out prompt x lane x repetition against the engine under test, score deterministically (L1/L2), persist every call, then build the share-of-voice report. The paid L3 judge is opt-in.'
+
+    geo.shared.runner -> geo.corpus 'load prompts + expected outcomes'
+    geo.shared.runner -> geo.shared.config 'resolve lanes + competitor set'
+    geo.shared.runner -> geo.shared.llmClient 'prompt x lane x repetition'
+    geo.shared.llmClient -> chatEngines 'query the engine'
+    geo.shared.llmClient -> geo.shared.runner 'responses (failures kept)'
+    geo.shared.runner -> geo.shared.scoring 'L1 presence + L2 prominence'
+    geo.shared.runner -> geo.shared.storage 'persist every call'
+    geo.shared.storage -> geo.resultsStore 'append-only JSONL'
+    geo.shared.dashboard -> geo.resultsStore 'read stored results'
+    geo.shared.dashboard -> geo.shared.scoring 'aggregate: mention rate + share of voice'
+  }
+
+  // Flow 2 — a coding-agent session.
+  dynamic view agentRunFlow {
+    title 'Walkthrough — a coding-agent session'
+    description 'A realistic project fixture is generated, the agent solves the task over multiple turns with simulated tools, the transcript is collected, then analyzed for product vs competitor signals using the shared text scorers.'
+
+    geo.agents.agentRunner -> geo.agents.scenarioGen 'build / load fixture'
+    geo.agents.agentRunner -> geo.agents.agentSession 'start session'
+    geo.agents.agentSession -> agentEngines 'multi-turn run with simulated tools'
+    geo.agents.agentSession -> geo.agents.agentCollector 'session result'
+    geo.agents.agentCollector -> geo.resultsStore 'transcript JSON + text'
+    geo.agents.agentRunner -> geo.agents.agentAnalyzer 'analyze transcript'
+    geo.agents.agentAnalyzer -> geo.shared.scoring 'L1/L2 text scores'
+    geo.agents.agentAnalyzer -> geo.agents.agentRunner 'signals -> aggregate summary'
+  }
+
+  // Flow 3 — model-update regression gate.
+  dynamic view regressionFlow {
+    title 'Walkthrough — model-update regression gate'
+    description 'verify treats a version change as a deployment: run a fresh experiment, snapshot its metrics, and compare to a frozen baseline. A metric is only flagged when both effect size and a two-proportion z-test agree; the exit code drives CI.'
+
+    analyst -> geo.regression.regRunner 'verify --baseline'
+    geo.regression.regRunner -> geo.shared.runner 'run fresh experiment'
+    geo.shared.runner -> geo.resultsStore 'store responses'
+    geo.regression.regRunner -> geo.regression.snapshot 'freeze candidate metrics'
+    geo.regression.snapshot -> geo.shared.scoring 'aggregate metrics + recall'
+    geo.regression.regRunner -> geo.regression.detector 'baseline vs candidate'
+    geo.regression.detector -> analyst 'PASS / WARN / FAIL (exit 0/1/2)'
+  }
+
+  // Flow 4 — measuring one intervention tactic.
+  dynamic view interventionFlow {
+    title 'Walkthrough — measuring one intervention tactic'
+    description 'An implemented tracker edits/observes the public content estate, runs its probe set through the shared client, scores the outcomes, and reports the tactic-specific metric (e.g. recall vs content age for freshness decay).'
+
+    geo.interventions.builtTactics -> contentEstate 'edit / observe estate signal'
+    geo.interventions.builtTactics -> geo.shared.llmClient 'run probe set'
+    geo.shared.llmClient -> chatEngines 'query the engine'
+    geo.shared.llmClient -> geo.interventions.builtTactics 'probe responses'
+    geo.interventions.builtTactics -> geo.shared.scoring 'score outcomes'
+    geo.interventions.builtTactics -> geo.resultsStore 'tactic report (JSON)'
+  }
+
+  // Planned-only lens: the planned + research work in context.
+  view planned {
+    title 'Planned & research work'
+    include
+      geo,
+      geo.webSearchHarness,
+      geo.longitudinal,
+      geo.interventions,
+      geo.interventions.scaffoldTactics,
+      geo.regression.snapshot,
+      geo.shared.runner,
+      webSearchSurface,
+      contentEstate
+
+    style * {
+      opacity 30%
+    }
+    style element.tag == #planned {
+      opacity 100%
+      color muted
+      border dashed
+    }
+    style element.tag == #research {
+      opacity 100%
+      color indigo
+      border dashed
+    }
+  }
+}

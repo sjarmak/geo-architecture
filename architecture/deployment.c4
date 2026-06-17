@@ -1,0 +1,71 @@
+// Deployment model — where each piece runs at review time.
+//
+// GEO is a single Python toolkit run as ordinary local / CI processes that
+// share an on-disk results artifact. Inference happens off-box on external
+// engine surfaces; an optional headless local CLI lane runs inference as a
+// sandboxed subprocess. This is the "what runs where / what's the process &
+// data boundary" view a design review asks for. Topology is generalized — no
+// real hostnames, credentials, or identifiers.
+
+deployment {
+
+  devHost = host 'Developer / CI host' {
+    description 'Local toolchain — runs experiments, the agent harness, and the regression gate'
+
+    measureProc = proc 'Python runtime — shared pipeline + agent + regression' {
+      instanceOf geo.shared
+      instanceOf geo.agents
+      instanceOf geo.regression
+      instanceOf geo.interventions
+    }
+
+    cliLane = proc 'Headless inference CLI (sandboxed subprocess)' {
+      description 'Optional local lane: a headless CLI invoked in an isolated working dir, kept from picking up project context. No credentials live in the model.'
+    }
+
+    artifacts = proc 'Results artifact — JSONL + snapshots + reports' {
+      description 'Generated on disk (raw outputs gitignored). Written by runs, read by dashboards / snapshots / offline analysis.'
+      instanceOf geo.resultsStore
+    }
+
+    corpusFiles = proc 'Corpus + expected-outcome files' {
+      description 'Versioned prompt sets and the expected-outcome map, checked in alongside the code'
+      instanceOf geo.corpus
+    }
+  }
+
+  engineSurface = host 'External engine surfaces' {
+    description 'The generative chat + coding-agent engines under test — reached over vendor APIs or the local CLI lane'
+    instanceOf chatEngines
+    instanceOf agentEngines
+    instanceOf webSearchSurface
+  }
+
+  judgeSurface = host 'Judge / semantic-scorer surface' {
+    description 'Inference endpoint used for the opt-in L3 semantic rubric'
+    instanceOf judgeModel
+  }
+
+  estateSurface = host 'Public content estate' {
+    description 'The product public web/doc/registry footprint — the lever an intervention edits'
+    instanceOf contentEstate
+  }
+
+  // Runtime data & control flow between processes / hosts.
+  measureProc -> corpusFiles 'reads prompts + expected outcomes'
+  measureProc -> cliLane 'optional local inference lane'
+  measureProc -> engineSurface 'queries engines (API lanes)'
+  cliLane -> engineSurface 'headless inference'
+  measureProc -> judgeSurface 'opt-in semantic scoring'
+  measureProc -> estateSurface 'observes / edits estate signals (interventions)'
+  measureProc -> artifacts 'writes results, snapshots, reports'
+  artifacts -> measureProc 'read back for dashboard / snapshot / analysis'
+}
+
+views {
+
+  deployment view deployment {
+    title 'Deployment — where each piece runs'
+    include *
+  }
+}
